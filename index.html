@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mi_Redmi</title>
+<style>
+  :root {
+    --bg:#f1f5f6; --card:#ffffff; --track:#d3dadd; --accent:#0f766e; --on-accent:#ffffff;
+    --text:#10201f; --gray:#5b6b70; --red:#ef4444; --blue:#38bdf8; --orange:#f59e0b;
+    --violet:#a78bfa; --indigo:#4f46e5; --err:#dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#0f1417; --card:#182022; --track:#3a4448; --accent:#5eead4; --on-accent:#0b1f1c;
+      --text:#ffffff; --gray:#9aa7ad;
+    }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { padding:16px; max-width:900px; margin:0 auto; }
+  h1 { margin:0; font-size:26px; color:var(--accent); }
+  .card { background:var(--card); border-radius:20px; padding:16px; margin:10px 0; }
+  .muted { color:var(--gray); font-size:14px; }
+  .row { display:flex; align-items:center; gap:10px; }
+  .row.between { justify-content:space-between; }
+  .grow { flex:1; }
+  button, input { font:inherit; }
+  button { cursor:pointer; border:2px solid var(--track); background:transparent; color:var(--text);
+    border-radius:999px; padding:9px 16px; }
+  button.primary { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
+  button.round { width:44px; height:44px; padding:0; font-size:22px; background:var(--card); border:none; }
+  button:disabled { opacity:.35; cursor:default; }
+  input[type=email], input[type=password], input[type=date] {
+    width:100%; padding:11px 14px; border-radius:12px; border:2px solid var(--track);
+    background:var(--bg); color:var(--text); margin:6px 0 12px; }
+  input[type=date] { width:auto; margin:0; padding:8px 10px; }
+  .tabs { display:flex; gap:8px; overflow-x:auto; padding:4px 0 8px; }
+  .tabs button { white-space:nowrap; }
+  .tabs button.on { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .stat { background:var(--card); border-radius:16px; padding:14px; }
+  .stat b { display:block; font-size:24px; margin:4px 0; }
+  .item { background:var(--card); border-radius:16px; padding:14px 16px; margin:8px 0; cursor:pointer; }
+  .item b { display:block; font-size:17px; }
+  .err { color:var(--err); margin:8px 0; }
+  canvas { max-width:100%; }
+  .chartbox { position:relative; height:300px; }
+  #login { max-width:420px; margin:12vh auto 0; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+
+<!-- ===================== LOGIN ===================== -->
+<section id="login" class="hidden">
+  <h1>Mi_Redmi</h1>
+  <p class="muted">Entra con tu cuenta para ver tus datos.</p>
+  <div class="card">
+    <label>Email<input id="email" type="email" autocomplete="username"></label>
+    <label>Contraseña<input id="pass" type="password" autocomplete="current-password"></label>
+    <label class="muted"><input id="keep" type="checkbox" checked> Mantener la sesión en este navegador</label>
+    <p id="loginErr" class="err"></p>
+    <button id="loginBtn" class="primary" style="width:100%">Entrar</button>
+  </div>
+</section>
+
+<!-- ===================== APP ===================== -->
+<section id="app" class="hidden">
+  <div class="row between">
+    <h1>Mi_Redmi</h1>
+    <button id="logout">Salir</button>
+  </div>
+  <div id="lastData" class="muted" style="margin:4px 0 8px"></div>
+
+  <div class="row">
+    <button id="prev" class="round" title="Día anterior">‹</button>
+    <div class="grow" style="text-align:center">
+      <div id="dayLabel" style="font-size:18px;font-weight:600"></div>
+    </div>
+    <input id="dayPick" type="date">
+    <button id="next" class="round" title="Día siguiente">›</button>
+  </div>
+
+  <div class="tabs" id="tabs"></div>
+  <div id="err" class="err"></div>
+  <div id="view"></div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+"use strict";
+
+/* ====================================================================
+   Configuración (la clave «publishable» es pública por diseño: los datos
+   los protege el login y las políticas RLS de la base de datos)
+   ==================================================================== */
+const SUPABASE_URL = "https://felyashiecwykrgnwqac.supabase.co";
+const API_KEY = "sb_publishable_WVUcWaQwn6tYXCTmbF6Fpg_FQOTC_BD";
+const STORE = "miredmi.refresh";
+
+const C = {
+  red: "#ef4444", blue: "#38bdf8", orange: "#f59e0b", violet: "#a78bfa", indigo: "#4f46e5",
+  accent: () => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+  gray: () => getComputedStyle(document.documentElement).getPropertyValue("--gray").trim(),
+  track: () => getComputedStyle(document.documentElement).getPropertyValue("--track").trim(),
+};
+
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, "0");
+
+/* ====================================================================
+   Sesión (inicio de sesión directo contra la API de Supabase, sin librerías)
+   ==================================================================== */
+let session = null; // { access, refresh, exp }
+
+function saveSession(j, keep) {
+  session = { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in - 60) * 1000 };
+  try {
+    const store = keep ? localStorage : sessionStorage;
+    localStorage.removeItem(STORE); sessionStorage.removeItem(STORE);
+    store.setItem(STORE, session.refresh);
+  } catch (e) { /* sin almacenamiento: la sesión dura hasta cerrar la pestaña */ }
+}
+
+async function tokenRequest(grant, body) {
+  const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=${grant}`, {
+    method: "POST",
+    headers: { apikey: API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error_description || j.msg || j.message || "No se pudo iniciar sesión");
+  return j;
+}
+
+async function accessToken() {
+  if (!session) throw new Error("Sin sesión");
+  if (Date.now() > session.exp) {
+    const keep = !!localStorage.getItem(STORE);
+    const j = await tokenRequest("refresh_token", { refresh_token: session.refresh });
+    saveSession(j, keep);
+  }
+  return session.access;
+}
+
+function logout() {
+  session = null;
+  try { localStorage.removeItem(STORE); sessionStorage.removeItem(STORE); } catch (e) {}
+  showLogin();
+}
+
+/* ====================================================================
+   Lectura de datos (con paginación: Supabase devuelve 1000 filas como máximo por petición)
+   ==================================================================== */
+async function getAll(table, query) {
+  const out = [];
+  const step = 1000;
+  for (let from = 0; ; from += step) {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${query}`, {
+      headers: {
+        apikey: API_KEY,
+        Authorization: "Bearer " + (await accessToken()),
+        "Range-Unit": "items",
+        Range: `${from}-${from + step - 1}`,
+      },
+    });
+    if (r.status === 401) { logout(); throw new Error("La sesión ha caducado"); }
+    if (!r.ok) throw new Error(`${table}: ${await r.text()}`);
+    const rows = await r.json();
+    out.push(...rows);
+    if (rows.length < step) break;
+  }
+  return out;
+}
+
+/* ====================================================================
+   Fechas
+   ==================================================================== */
+let dayOffset = 0; // 0 = hoy
+function dayRange(offset) {
+  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - offset);
+  const start = Math.floor(d.getTime() / 1000);
+  const e = new Date(d); e.setDate(e.getDate() + 1);
+  return { start, end: Math.floor(e.getTime() / 1000), date: d };
+}
+const hhmm = (sec) => { const d = new Date(sec * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const hourTick = (v) => `${pad(v % 24)}:00`;
+function dayName(offset, date) {
+  if (offset === 0) return "Hoy";
+  if (offset === 1) return "Ayer";
+  const s = date.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+const toInputDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const fmtDur = (sec) => `${Math.floor(sec / 3600) ? Math.floor(sec / 3600) + " h " : ""}${Math.floor((sec % 3600) / 60)} min`;
+
+/* ====================================================================
+   Gráficas
+   ==================================================================== */
+let chart = null;
+function newChart(canvas, config) {
+  if (chart) chart.destroy();
+  Chart.defaults.color = C.gray();
+  Chart.defaults.borderColor = C.track();
+  chart = new Chart(canvas, config);
+  return chart;
+}
+
+function chartBox(parent) {
+  const box = document.createElement("div");
+  box.className = "chartbox";
+  const canvas = document.createElement("canvas");
+  box.appendChild(canvas);
+  parent.appendChild(box);
+  return canvas;
+}
+
+function card(parent) {
+  const c = document.createElement("div");
+  c.className = "card";
+  parent.appendChild(c);
+  return c;
+}
+
+function text(parent, t, cls) {
+  const p = document.createElement("div");
+  if (cls) p.className = cls;
+  p.textContent = t;
+  parent.appendChild(p);
+  return p;
+}
+
+/* Línea con puntos (pulso, SpO2): x = horas desde la medianoche; se corta si falta un tramo largo */
+function lineChart(parent, points, color, unit, yMin, yMax, gapHours) {
+  const data = [];
+  let prev = null;
+  for (const p of points) {
+    if (prev !== null && p.x - prev > gapHours) data.push({ x: prev + 0.001, y: null });
+    data.push(p);
+    prev = p.x;
+  }
+  newChart(chartBox(parent), {
+    type: "scatter",
+    data: { datasets: [{ data, borderColor: color, backgroundColor: color, showLine: true,
+      pointRadius: points.length > 150 ? 1.5 : 3, borderWidth: 2.5, spanGaps: false }] },
+    options: {
+      maintainAspectRatio: false, animation: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: {
+        label: (c) => `${pad(Math.floor(c.parsed.x))}:${pad(Math.floor((c.parsed.x % 1) * 60))} · ${c.parsed.y} ${unit}` } } },
+      scales: {
+        x: { min: 0, max: 24, ticks: { stepSize: 3, callback: hourTick } },
+        y: { min: yMin, max: yMax },
+      },
+    },
+  });
+}
+
+/* Barras por hora (pasos, distancia) */
+function barChart(parent, values, color, fmt) {
+  newChart(chartBox(parent), {
+    type: "bar",
+    data: { labels: values.map((_, h) => hourTick(h)), datasets: [{ data: values, backgroundColor: color, borderRadius: 4 }] },
+    options: {
+      maintainAspectRatio: false, animation: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: {
+        title: (i) => `${hourTick(i[0].dataIndex)}–${hourTick(i[0].dataIndex + 1)}`,
+        label: (c) => fmt(c.parsed.y) } } },
+      scales: { x: { ticks: { maxTicksLimit: 8 } }, y: { beginAtZero: true } },
+    },
+  });
+}
+
+/* ====================================================================
+   Pestañas
+   ==================================================================== */
+const TABS = [
+  ["resumen", "Resumen"], ["pulso", "Pulso"], ["spo2", "Oxígeno"], ["pasos", "Pasos"],
+  ["distancia", "Distancia"], ["sueno", "Sueño"], ["actividades", "Actividades"],
+];
+let tab = "resumen";
+
+function buildTabs() {
+  const t = $("tabs");
+  t.innerHTML = "";
+  for (const [id, label] of TABS) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (id === tab) b.className = "on";
+    b.onclick = () => { tab = id; buildTabs(); render(); };
+    t.appendChild(b);
+  }
+}
+
+async function render() {
+  const view = $("view");
+  view.innerHTML = "";
+  $("err").textContent = "";
+  const { start, end, date } = dayRange(dayOffset);
+  $("dayLabel").textContent = dayName(dayOffset, date);
+  $("dayPick").value = toInputDate(date);
+  $("next").disabled = dayOffset === 0;
+  const myTab = tab, myOffset = dayOffset;
+  try {
+    const out = document.createElement("div");
+    if (myTab === "resumen") await viewSummary(out, start, end);
+    else if (myTab === "pulso") await viewHr(out, start, end);
+    else if (myTab === "spo2") await viewSpo2(out, start, end);
+    else if (myTab === "pasos") await viewBars(out, start, end, true);
+    else if (myTab === "distancia") await viewBars(out, start, end, false);
+    else if (myTab === "sueno") await viewSleep(out, start, end);
+    else await viewWorkouts(out);
+    if (myTab === tab && myOffset === dayOffset) view.replaceChildren(...out.childNodes);
+  } catch (e) {
+    $("err").textContent = e.message;
+  }
+}
+
+/* ---------- Datos del día ---------- */
+async function dayMinutes(start, end) {
+  return getAll("minutes", `select=ts,steps,distance,hr,spo2&ts=gte.${start}&ts=lt.${end}&order=ts`);
+}
+async function dayManual(start, end) {
+  return getAll("manual", `select=ts,type,value&ts=gte.${start}&ts=lt.${end}&order=ts`);
+}
+
+function series(min, man, key, manualType) {
+  const m = new Map();
+  for (const r of min) if (r[key] > 0) m.set(r.ts, r[key]);
+  for (const r of man) if (r.type === manualType && r.value > 0) m.set(r.ts, r.value);
+  return [...m.entries()].sort((a, b) => a[0] - b[0]);
+}
+const stats = (arr) => {
+  const v = arr.map((p) => p[1]);
+  return { n: v.length, min: Math.min(...v), max: Math.max(...v), avg: Math.round(v.reduce((a, b) => a + b, 0) / v.length) };
+};
+
+/* ---------- Resumen ---------- */
+async function viewSummary(out, start, end) {
+  const [min, man, daily, sleep, wk] = await Promise.all([
+    dayMinutes(start, end), dayManual(start, end),
+    getAll("daily", `select=steps&day=gte.${start}&day=lt.${end}`),
+    getAll("sleep", `select=start,end_ts,asleep&end_ts=gte.${start}&end_ts=lt.${end}&order=start`),
+    getAll("workout_summary", `select=start,wtype,subtype,active&start=gte.${start}&start=lt.${end}&order=start`),
+  ]);
+  const stepsMin = min.reduce((a, r) => a + r.steps, 0);
+  const steps = Math.max(stepsMin, daily.length ? daily[0].steps : 0);
+  const dist = min.reduce((a, r) => a + (r.distance || 0), 0);
+  const hr = series(min, man, "hr", 17);
+  const sp = series(min, man, "spo2", 18);
+
+  const grid = document.createElement("div");
+  grid.className = "stats";
+  const stat = (label, value, sub) => {
+    const s = document.createElement("div"); s.className = "stat";
+    text(s, label, "muted"); const b = document.createElement("b"); b.textContent = value; s.appendChild(b);
+    text(s, sub || "", "muted"); grid.appendChild(s);
+  };
+  stat("Pulso", hr.length ? `${stats(hr).avg} lpm` : "—", hr.length ? `mín ${stats(hr).min} · máx ${stats(hr).max}` : "Sin datos");
+  stat("Oxígeno", sp.length ? `${stats(sp).avg} %` : "—", sp.length ? `mín ${stats(sp).min} · máx ${stats(sp).max}` : "Sin datos");
+  stat("Pasos", steps.toLocaleString("es-ES"), "");
+  stat("Distancia", `${(dist / 1000).toFixed(2)} km`, "");
+  const s = sleep[sleep.length - 1];
+  stat("Sueño", s ? fmtDur(s.asleep * 60) : "—", s ? `${hhmm(s.start)}–${hhmm(s.end_ts)}` : "Sin datos");
+  stat("Actividades", String(wk.length), wk.length ? wk.map((w) => workoutName(w.wtype ?? w.subtype)).join(", ") : "Ninguna");
+  out.appendChild(grid);
+}
+
+/* ---------- Pulso y SpO2 ---------- */
+async function viewHr(out, start, end) {
+  const [min, man] = await Promise.all([dayMinutes(start, end), dayManual(start, end)]);
+  const s = series(min, man, "hr", 17);
+  const c = card(out);
+  if (!s.length) { text(c, "Sin datos este día", "muted"); out.appendChild(c); return; }
+  const st = stats(s);
+  text(c, `Media ${st.avg} lpm`).style.fontSize = "20px";
+  text(c, `Mínimo ${st.min} · Máximo ${st.max} · ${st.n} lecturas`, "muted");
+  lineChart(c, s.map(([ts, v]) => ({ x: (ts - start) / 3600, y: v })), C.red, "lpm",
+    Math.max(30, Math.floor((st.min - 5) / 10) * 10), Math.ceil((st.max + 5) / 10) * 10, 20 / 60);
+}
+
+async function viewSpo2(out, start, end) {
+  const [min, man] = await Promise.all([dayMinutes(start, end), dayManual(start, end)]);
+  const s = series(min, man, "spo2", 18);
+  const c = card(out);
+  if (!s.length) { text(c, "Sin datos este día", "muted"); return; }
+  const st = stats(s);
+  text(c, `Media ${st.avg} %`).style.fontSize = "20px";
+  text(c, `Mínimo ${st.min} · Máximo ${st.max} · ${st.n} lecturas`, "muted");
+  lineChart(c, s.map(([ts, v]) => ({ x: (ts - start) / 3600, y: v })), C.blue, "%",
+    Math.min(90, Math.floor((st.min - 2) / 5) * 5), 100, 25 / 60);
+}
+
+/* ---------- Pasos y distancia ---------- */
+async function viewBars(out, start, end, isSteps) {
+  const min = await dayMinutes(start, end);
+  const per = new Array(24).fill(0);
+  for (const r of min) {
+    const h = Math.min(23, Math.max(0, Math.floor((r.ts - start) / 3600)));
+    per[h] += isSteps ? r.steps : (r.distance || 0) / 1000;
+  }
+  const total = per.reduce((a, b) => a + b, 0);
+  const c = card(out);
+  if (total <= 0) { text(c, "Sin datos este día", "muted"); return; }
+  text(c, isSteps ? `${Math.round(total).toLocaleString("es-ES")} pasos` : `${total.toFixed(2)} km`).style.fontSize = "20px";
+  const best = per.indexOf(Math.max(...per));
+  text(c, `Hora más activa: ${hourTick(best)}`, "muted");
+  barChart(c, per, C.accent(), isSteps ? (v) => `${Math.round(v)} pasos` : (v) => `${v.toFixed(2)} km`);
+}
+
+/* ---------- Sueño ---------- */
+const STAGE = [
+  { name: "Despierto", color: C.orange }, { name: "Ligero", color: "#60a5fa" },
+  { name: "Profundo", color: C.indigo }, { name: "REM", color: C.violet },
+];
+const ROWS = ["Despierto", "REM", "Ligero", "Profundo"];
+
+async function viewSleep(out, start, end) {
+  const rows = await getAll("sleep", `select=*&end_ts=gte.${start}&end_ts=lt.${end}&order=start`);
+  const c = card(out);
+  const s = rows[rows.length - 1];
+  if (!s) { text(c, "Sin sueño registrado (se muestra la noche que termina este día)", "muted"); return; }
+  text(c, `${fmtDur(s.asleep * 60)} dormido`).style.fontSize = "20px";
+  text(c, `${hhmm(s.start)} – ${hhmm(s.end_ts)} · profundo ${s.deep} · ligero ${s.light} · REM ${s.rem} · despierto ${s.awake} min`, "muted");
+
+  const datasets = STAGE.map((st) => ({ label: st.name, data: [], backgroundColor: st.color, borderSkipped: false }));
+  let t = 0;
+  for (const part of s.stages.split(",")) {
+    const [stg, mins] = part.split(":").map(Number);
+    if (!(stg in STAGE) || !(mins >= 0)) continue;
+    datasets[stg].data.push({ x: [t, t + mins], y: STAGE[stg].name });
+    t += mins;
+  }
+  newChart(chartBox(c), {
+    type: "bar",
+    data: { labels: ROWS, datasets },
+    options: {
+      indexAxis: "y", maintainAspectRatio: false, animation: false, grouped: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: {
+        title: (i) => i[0].dataset.label,
+        label: (c) => `${hhmm(s.start + c.raw.x[0] * 60)}–${hhmm(s.start + c.raw.x[1] * 60)} (${c.raw.x[1] - c.raw.x[0]} min)` } } },
+      scales: {
+        x: { type: "linear", min: 0, max: t, ticks: { maxTicksLimit: 7, callback: (v) => hhmm(s.start + v * 60) } },
+        y: { type: "category", labels: ROWS },
+      },
+      datasets: { bar: { barPercentage: 0.9, categoryPercentage: 1 } },
+    },
+  });
+}
+
+/* ---------- Actividades ---------- */
+const WORKOUT_NAMES = {
+  1: "Correr al aire libre", 2: "Caminar", 4: "Senderismo", 5: "Trail running", 6: "Ciclismo al aire libre",
+  7: "Ciclismo en interior", 8: "Entrenamiento libre", 12: "Yoga", 15: "Caminata al aire libre", 16: "HIIT",
+  301: "Escaleras", 303: "Core", 304: "Flexibilidad", 305: "Pilates", 307: "Estiramientos", 308: "Fuerza",
+  310: "Aeróbic", 399: "Fitness en interior", 499: "Baile", 600: "Fútbol", 601: "Baloncesto",
+  607: "Tenis de mesa", 608: "Bádminton", 609: "Tenis", 619: "Golf", 709: "Esquí",
+};
+const workoutName = (code) => WORKOUT_NAMES[code] || `Actividad (tipo ${code})`;
+const ZONES = ["Calentamiento", "Quema de grasa", "Aeróbico", "Anaeróbico", "Máximo"];
+
+async function viewWorkouts(out) {
+  const since = Math.floor(Date.now() / 1000) - 90 * 86400;
+  const list = await getAll("workout_summary", `select=*&start=gte.${since}&order=start.desc`);
+  if (!list.length) {
+    text(card(out), "No hay actividades en los últimos 90 días", "muted");
+    return;
+  }
+  text(out, "Toca una para ver el detalle. Se muestran los últimos 90 días.", "muted");
+  for (const w of list) {
+    const it = document.createElement("div");
+    it.className = "item";
+    const d = new Date(w.start * 1000);
+    const b = document.createElement("b");
+    b.textContent = workoutName(w.wtype ?? w.subtype);
+    it.appendChild(b);
+    text(it, `${d.toLocaleDateString("es-ES", { day: "numeric", month: "short" })} ${hhmm(w.start)} · ` +
+      `${Math.round(w.active / 60)} min · ${w.calories} kcal · pulso medio ${w.hr_avg}`, "muted");
+    it.onclick = () => showWorkout(w);
+    out.appendChild(it);
+  }
+}
+
+async function showWorkout(w) {
+  const view = $("view");
+  view.innerHTML = "";
+  $("err").textContent = "";
+  const back = document.createElement("button");
+  back.textContent = "← Actividades";
+  back.onclick = () => render();
+  view.appendChild(back);
+
+  const c = card(view);
+  const d = new Date(w.start * 1000);
+  text(c, workoutName(w.wtype ?? w.subtype)).style.fontSize = "20px";
+  text(c, `${d.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })} · ${hhmm(w.start)}–${hhmm(w.end_ts)}`, "muted");
+  text(c, `Duración: ${Math.floor(w.active / 60)} min ${w.active % 60} s`);
+  text(c, `Calorías: ${w.calories} kcal`);
+  text(c, `Pulso: media ${w.hr_avg} · mín ${w.hr_min} · máx ${w.hr_max} lpm`);
+  if (w.te > 0) text(c, `Efecto de entrenamiento: ${Number(w.te).toFixed(1)}`);
+  if (w.recovery > 0) text(c, `Recuperación recomendada: ${w.recovery} h`);
+  if (w.load > 0) text(c, `Carga de entrenamiento: ${w.load}`);
+
+  const zones = String(w.zones).split(",").map(Number);
+  if (zones.some((z) => z > 0)) {
+    const zc = card(view);
+    text(zc, "Tiempo en cada zona de pulso", "muted");
+    zones.forEach((z, i) => { if (z > 0) text(zc, `${ZONES[i]}: ${Math.floor(z / 60)} min ${z % 60} s`); });
+  }
+
+  try {
+    const rows = await getAll("workout_hr", `select=hr&start=eq.${w.start}`);
+    const hr = rows.length ? rows[0].hr : null;
+    const hc = card(view);
+    text(hc, "Pulso durante la actividad", "muted");
+    if (!hr || !hr.some((v) => v > 0)) { text(hc, "Sin datos de pulso"); return; }
+    const pts = [];
+    hr.forEach((v, i) => { if (v > 0) pts.push({ x: i / 60, y: v }); });
+    const lo = Math.min(...pts.map((p) => p.y)), hi = Math.max(...pts.map((p) => p.y));
+    newChart(chartBox(hc), {
+      type: "scatter",
+      data: { datasets: [{ data: pts, borderColor: C.red, backgroundColor: C.red, showLine: true, pointRadius: 0, borderWidth: 2.5 }] },
+      options: {
+        maintainAspectRatio: false, animation: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: {
+          label: (c) => `${Math.floor(c.parsed.x)}:${pad(Math.round((c.parsed.x % 1) * 60) % 60)} · ${c.parsed.y} lpm` } } },
+        scales: {
+          x: { min: 0, max: Math.max(hr.length / 60, 1), ticks: { callback: (v) => `${v} min` } },
+          y: { min: Math.max(30, Math.floor((lo - 5) / 10) * 10), max: Math.ceil((hi + 5) / 10) * 10 },
+        },
+      },
+    });
+  } catch (e) {
+    $("err").textContent = e.message;
+  }
+}
+
+/* ====================================================================
+   Pantallas y arranque
+   ==================================================================== */
+function showLogin() {
+  $("app").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  if (chart) { chart.destroy(); chart = null; }
+}
+
+async function lastData() {
+  try {
+    const r = await getAll("minutes", "select=ts&order=ts.desc&limit=1");
+    $("lastData").textContent = r.length
+      ? `Datos subidos hasta el ${new Date(r[0].ts * 1000).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
+      : "Todavía no hay datos subidos";
+  } catch (e) { /* no es crítico */ }
+}
+
+function showApp() {
+  $("login").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  buildTabs();
+  lastData();
+  render();
+}
+
+$("loginBtn").onclick = async () => {
+  $("loginErr").textContent = "";
+  $("loginBtn").disabled = true;
+  try {
+    const j = await tokenRequest("password", { email: $("email").value.trim(), password: $("pass").value });
+    saveSession(j, $("keep").checked);
+    $("pass").value = "";
+    showApp();
+  } catch (e) {
+    $("loginErr").textContent = e.message;
+  } finally {
+    $("loginBtn").disabled = false;
+  }
+};
+$("pass").addEventListener("keydown", (e) => { if (e.key === "Enter") $("loginBtn").click(); });
+$("logout").onclick = logout;
+$("prev").onclick = () => { dayOffset++; render(); };
+$("next").onclick = () => { if (dayOffset > 0) { dayOffset--; render(); } };
+$("dayPick").onchange = (e) => {
+  const [y, m, d] = e.target.value.split("-").map(Number);
+  if (!y) return;
+  const picked = new Date(y, m - 1, d), today = new Date(); today.setHours(0, 0, 0, 0);
+  dayOffset = Math.max(0, Math.round((today - picked) / 86400000));
+  render();
+};
+
+(async () => {
+  let refresh = null;
+  try { refresh = localStorage.getItem(STORE) || sessionStorage.getItem(STORE); } catch (e) {}
+  if (!refresh) return showLogin();
+  try {
+    const keep = !!localStorage.getItem(STORE);
+    saveSession(await tokenRequest("refresh_token", { refresh_token: refresh }), keep);
+    showApp();
+  } catch (e) {
+    showLogin();
+  }
+})();
+</script>
+</body>
+</html>
