@@ -49,6 +49,13 @@
   .chartbox { position:relative; height:300px; }
   #login { max-width:420px; margin:12vh auto 0; }
   .hidden { display:none !important; }
+  .routebox { position:relative; height:340px; border-radius:14px; overflow:hidden; background:var(--bg); }
+  .routebox .leaflet-container { height:100%; background:var(--bg); font:inherit; }
+  .mtlogo { position:absolute; left:8px; bottom:8px; z-index:1000; display:block; line-height:0; }
+  .mtlogo img { height:22px; }
+  .keyrow { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .keyrow input { flex:1; min-width:160px; margin:0; padding:9px 12px; border-radius:12px;
+    border:2px solid var(--track); background:var(--bg); color:var(--text); }
 </style>
 </head>
 <body>
@@ -88,6 +95,8 @@
   <div id="view"></div>
 </section>
 
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
 "use strict";
@@ -482,8 +491,10 @@ async function viewWorkouts(out) {
   }
 }
 
+let routeMap = null;
 async function showWorkout(w) {
   const view = $("view");
+  if (routeMap) { routeMap.remove(); routeMap = null; }
   view.innerHTML = "";
   $("err").textContent = "";
   const back = document.createElement("button");
@@ -504,6 +515,8 @@ async function showWorkout(w) {
   if (w.te > 0) text(c, `Efecto de entrenamiento: ${Number(w.te).toFixed(1)}`);
   if (w.recovery > 0) text(c, `Recuperación recomendada: ${w.recovery} h`);
   if (w.load > 0) text(c, `Carga de entrenamiento: ${w.load}`);
+
+  await routeCard(view, w);
 
   const zones = String(w.zones).split(",").map(Number);
   if (zones.some((z) => z > 0)) {
@@ -537,6 +550,72 @@ async function showWorkout(w) {
   } catch (e) {
     $("err").textContent = e.message;
   }
+}
+
+/* ---------- Recorrido GPS sobre mapa de MapTiler ----------
+   La clave de MapTiler NO está en este archivo: la pegas tú en el navegador y se guarda solo
+   aquí (localStorage). Sin clave se dibuja el recorrido sin mapa de fondo. */
+const MAPKEY = "miredmi.maptiler";
+const MAPSTYLE = "streets-v4";
+function mapKey() { try { return localStorage.getItem(MAPKEY) || ""; } catch (e) { return ""; } }
+
+async function routeCard(view, w) {
+  let rows;
+  try { rows = await getAll("workout_gps", `select=points&start=eq.${w.start}`); }
+  catch (e) { return; }                       // sin tabla o sin datos: no hay recorrido que mostrar
+  const pts = rows.length ? rows[0].points : null;
+  if (!pts || pts.length < 2) return;
+
+  const rc = card(view);
+  text(rc, "Recorrido", "muted");
+  const box = document.createElement("div");
+  box.className = "routebox";
+  rc.appendChild(box);
+
+  const key = mapKey();
+  routeMap = L.map(box, { zoomControl: true, attributionControl: true });
+  if (key) {
+    L.tileLayer(`https://api.maptiler.com/maps/${MAPSTYLE}/256/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}`, {
+      tileSize: 256, maxZoom: 19,
+      attribution: '<a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">&copy; MapTiler</a> ' +
+                   '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a>',
+    }).addTo(routeMap);
+    // Logo de MapTiler (obligatorio en el plan gratuito)
+    const a = document.createElement("a");
+    a.className = "mtlogo"; a.href = "https://www.maptiler.com/"; a.target = "_blank"; a.rel = "noopener";
+    a.innerHTML = '<img src="https://api.maptiler.com/resources/logo.svg" alt="MapTiler logo">';
+    box.appendChild(a);
+  }
+  const latlngs = pts.map((p) => [p[1], p[2]]);
+  const line = L.polyline(latlngs, { color: "#2563eb", weight: 5, opacity: 0.95 }).addTo(routeMap);
+  L.circleMarker(latlngs[0], { radius: 7, color: "#fff", weight: 2, fillColor: "#22a55b", fillOpacity: 1 }).addTo(routeMap);
+  L.circleMarker(latlngs[latlngs.length - 1], { radius: 7, color: "#fff", weight: 2, fillColor: "#dc2626", fillOpacity: 1 }).addTo(routeMap);
+  routeMap.fitBounds(line.getBounds(), { padding: [28, 28] });
+  setTimeout(() => routeMap && routeMap.invalidateSize(), 0);
+
+  text(rc, `${pts.length} puntos · verde = inicio, rojo = final`, "muted").style.marginTop = "8px";
+
+  // Clave de MapTiler (solo en este navegador)
+  const row = document.createElement("div");
+  row.className = "keyrow";
+  const input = document.createElement("input");
+  input.type = "password"; input.placeholder = key ? "Clave guardada en este navegador" : "Clave de MapTiler para ver el mapa";
+  const save = document.createElement("button");
+  save.textContent = "Guardar clave";
+  save.onclick = () => {
+    const v = input.value.trim();
+    if (!/^[A-Za-z0-9_-]{10,64}$/.test(v)) { $("err").textContent = "La clave no tiene el formato esperado"; return; }
+    try { localStorage.setItem(MAPKEY, v); } catch (e) {}
+    showWorkout(w);
+  };
+  row.append(input, save);
+  if (key) {
+    const del = document.createElement("button");
+    del.textContent = "Quitar";
+    del.onclick = () => { try { localStorage.removeItem(MAPKEY); } catch (e) {} showWorkout(w); };
+    row.appendChild(del);
+  }
+  rc.appendChild(row);
 }
 
 /* ====================================================================
