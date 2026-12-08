@@ -476,7 +476,7 @@ async function viewWorkouts(out) {
     b.textContent = workoutName(w.wtype ?? w.subtype);
     it.appendChild(b);
     text(it, `${d.toLocaleDateString("es-ES", { day: "numeric", month: "short" })} ${hhmm(w.start)} · ` +
-      `${Math.round(w.active / 60)} min · ${w.calories} kcal · pulso medio ${w.hr_avg}`, "muted");
+      `${Math.round(w.active / 60)} min · ${w.distance > 0 ? (w.distance / 1000).toFixed(2) + " km · " : ""}${w.calories} kcal · pulso medio ${w.hr_avg}`, "muted");
     it.onclick = () => showWorkout(w);
     out.appendChild(it);
   }
@@ -496,6 +496,9 @@ async function showWorkout(w) {
   text(c, workoutName(w.wtype ?? w.subtype)).style.fontSize = "20px";
   text(c, `${d.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })} · ${hhmm(w.start)}–${hhmm(w.end_ts)}`, "muted");
   text(c, `Duración: ${Math.floor(w.active / 60)} min ${w.active % 60} s`);
+  if (w.distance > 0) text(c, `Distancia: ${(w.distance / 1000).toFixed(2)} km`);
+  if (w.pace > 0 && w.pace <= 7200) text(c, `Ritmo medio: ${Math.floor(w.pace / 60)}:${pad(w.pace % 60)} min/km`);
+  if (w.steps > 0) text(c, `Pasos: ${w.steps}`);
   text(c, `Calorías: ${w.calories} kcal`);
   text(c, `Pulso: media ${w.hr_avg} · mín ${w.hr_min} · máx ${w.hr_max} lpm`);
   if (w.te > 0) text(c, `Efecto de entrenamiento: ${Number(w.te).toFixed(1)}`);
