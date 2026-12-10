@@ -461,7 +461,7 @@ async function viewSleep(out, start, end) {
 /* ---------- Actividades ---------- */
 const WORKOUT_NAMES = {
   1: "Correr al aire libre", 2: "Caminar", 3: "Correr en cinta", 4: "Senderismo", 5: "Trail running", 6: "Ciclismo al aire libre",
-  7: "Ciclismo en interior", 8: "Entrenamiento libre", 12: "Yoga", 15: "Caminata al aire libre", 16: "HIIT",
+  7: "Ciclismo en interior", 8: "Entrenamiento libre", 12: "Yoga", 13: "Remo en máquina", 15: "Caminata al aire libre", 16: "HIIT",
   301: "Escaleras", 303: "Core", 333: "Caminar en interior", 304: "Flexibilidad", 305: "Pilates", 307: "Estiramientos", 308: "Fuerza",
   310: "Aeróbic", 399: "Fitness en interior", 499: "Baile", 600: "Fútbol", 601: "Baloncesto",
   607: "Tenis de mesa", 608: "Bádminton", 609: "Tenis", 619: "Golf", 709: "Esquí",
@@ -510,6 +510,8 @@ async function showWorkout(w) {
   if (w.distance > 0) text(c, `Distancia: ${(w.distance / 1000).toFixed(2)} km`);
   if (w.pace > 0 && w.pace <= 7200) text(c, `Ritmo medio: ${Math.floor(w.pace / 60)}:${pad(w.pace % 60)} min/km`);
   if (w.steps > 0) text(c, `Pasos: ${w.steps}`);
+  if (w.strokes > 0) text(c, `Remadas: ${w.strokes}`);
+  if (w.rate_avg > 0) text(c, `Cadencia: media ${w.rate_avg} · máx ${w.rate_max ?? 0} remadas/min`);
   text(c, `Calorías: ${w.calories} kcal`);
   text(c, `Pulso: media ${w.hr_avg} · mín ${w.hr_min} · máx ${w.hr_max} lpm`);
   if (w.te > 0) text(c, `Efecto de entrenamiento: ${Number(w.te).toFixed(1)}`);
